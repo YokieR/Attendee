@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
 {
@@ -15,17 +16,22 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
-
-        \App\Models\User::updateOrCreate(
+        // Inserts / updates Peter Ndungu into the `users` table as System Admin
+        User::updateOrCreate(
             ['email' => 'kiprotichmeshack173@gmail.com'],
             [
-                'name' => 'System Admin',
-                'password' => \Illuminate\Support\Facades\Hash::make('password123'),
+                'name' => 'Peter Ndungu',
+                'email' => 'kiprotichmeshack173@gmail.com',
+                'email_verified_at' => now(),
+                'password' => Hash::make('admin123'),
                 'role' => 'admin',
                 'is_verified' => true,
                 'staff_id' => 'ADM-001'
             ]
         );
+
+        $this->call([
+            CampusBuildingSeeder::class,
+        ]);
     }
 }
