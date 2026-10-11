@@ -2,10 +2,24 @@
 
 namespace App\Providers;
 
-use Illuminate\Support\ServiceProvider;
+use App\Models\Building;
+use App\Models\Room;
+use App\Policies\BuildingPolicy;
+use App\Policies\RoomPolicy;
+use Illuminate\Foundation\Support\Providers\AuthServiceProvider;
 
-class AppServiceProvider extends ServiceProvider
+class AppServiceProvider extends AuthServiceProvider
 {
+    /**
+     * The policy mappings for the application.
+     *
+     * @var array<class-string, class-string>
+     */
+    protected $policies = [
+        Building::class => BuildingPolicy::class,
+        Room::class     => RoomPolicy::class,
+    ];
+
     /**
      * Register any application services.
      */
@@ -19,6 +33,6 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        $this->registerPolicies();
     }
 }
