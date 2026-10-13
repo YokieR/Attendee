@@ -43,11 +43,11 @@ return [
             'provider' => 'users',
         ],
         'lecturer' => [
-            'driver' => 'sanctum',
+            'driver' => 'session',
             'provider' => 'lecturers',
         ],
         'student' => [
-            'driver' => 'sanctum',
+            'driver' => 'session',
             'provider' => 'students',
         ],
     ],

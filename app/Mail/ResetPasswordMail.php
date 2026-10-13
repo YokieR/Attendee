@@ -28,7 +28,7 @@ class ResetPasswordMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'AttendMark Password Reset Code',
+            subject: 'Attendee Password Reset Code',
         );
     }
 

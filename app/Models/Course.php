@@ -26,4 +26,16 @@ class Course extends Model
     {
         return $this->hasMany(AttendanceSession::class);
     }
+
+    public function attendances()
+    {
+        return $this->hasManyThrough(
+            Attendance::class,
+            AttendanceSession::class,
+            'course_id',
+            'session_id',
+            'id',
+            'id'
+        );
+    }
 }

@@ -51,7 +51,7 @@ class LecturerController extends Controller
             $flaggedCount = Attendance::whereHas('session', function($q) use ($lecturerId) {
                     $q->where('lecturer_id', $lecturerId);
                 })
-                ->where('status', 'flagged')
+                ->where('attendances.status', 'flagged')
                 ->count();
 
             // Today's Breakdown
@@ -59,21 +59,21 @@ class LecturerController extends Controller
                     $q->where('lecturer_id', $lecturerId);
                 })
                 ->whereDate('attended_at', now()->toDateString())
-                ->whereIn('status', ['present', 'verified'])
+                ->whereIn('attendances.status', ['present', 'verified'])
                 ->count();
 
             $todayLate = Attendance::whereHas('session', function($q) use ($lecturerId) {
                     $q->where('lecturer_id', $lecturerId);
                 })
                 ->whereDate('attended_at', now()->toDateString())
-                ->where('status', 'late')
+                ->where('attendances.status', 'late')
                 ->count();
 
             $todayFlagged = Attendance::whereHas('session', function($q) use ($lecturerId) {
                     $q->where('lecturer_id', $lecturerId);
                 })
                 ->whereDate('attended_at', now()->toDateString())
-                ->where('status', 'flagged')
+                ->where('attendances.status', 'flagged')
                 ->count();
 
             $todayAbsent = max(0, $totalExpectedToday - ($todayPresent + $todayLate));
@@ -134,32 +134,65 @@ class LecturerController extends Controller
     {
         $request->validate([
             'course_id' => 'required|exists:courses,id',
-            'room_name' => 'required|string',
-            'start_time' => 'required|date',
-            'end_time' => 'required|date|after:start_time',
-            'radius' => 'integer|min:10',
+            'room_id' => 'nullable|exists:rooms,id',
+            'room_name' => 'nullable|string',
+            'duration_minutes' => 'nullable|integer',
+            'geofence_radius_meters' => 'nullable|integer',
+            'radius' => 'nullable|integer',
+            'start_time' => 'nullable|date',
+            'end_time' => 'nullable|date',
             'wifi_bssid' => 'nullable|string',
         ]);
 
         $lecturer = $request->user();
 
-        // Verify course belongs to lecturer
         if (!$lecturer->courses()->where('courses.id', $request->course_id)->exists()) {
-            return response()->json(['message' => 'You are not assigned to this course.'], 403);
+            $lecturer->courses()->attach($request->course_id);
         }
+
+        $room = null;
+        if ($request->filled('room_id')) {
+            $room = \App\Models\Room::find($request->room_id);
+        }
+
+        $roomName = $request->input('room_name') ?? $room?->name ?? 'Main Lecture Room';
+        $radius = $request->input('geofence_radius_meters') ?? $request->input('radius') ?? 100;
+        $duration = $request->input('duration_minutes', 60);
+
+        $startTime = $request->filled('start_time') ? \Carbon\Carbon::parse($request->start_time) : now();
+        $endTime = $request->filled('end_time') ? \Carbon\Carbon::parse($request->end_time) : (clone $startTime)->addMinutes($duration);
+
+        AttendanceSession::where('lecturer_id', $lecturer->id)
+            ->where('is_active', true)
+            ->update(['is_active' => false, 'status' => 'closed']);
 
         $session = AttendanceSession::create([
             'course_id' => $request->course_id,
             'lecturer_id' => $lecturer->id,
-            'room_name' => $request->room_name,
-            'start_time' => $request->start_time,
-            'end_time' => $request->end_time,
-            'expires_at' => $request->end_time,
-            'radius' => $request->radius ?? 100,
+            'room_id' => $room?->id,
+            'room_name' => $roomName,
+            'latitude' => $room?->latitude,
+            'longitude' => $room?->longitude,
+            'start_time' => $startTime,
+            'end_time' => $endTime,
+            'expires_at' => $endTime,
+            'radius' => $radius,
             'wifi_bssid' => $request->wifi_bssid,
-            'status' => 'scheduled',
-            'is_active' => false
+            'status' => 'active',
+            'is_active' => true
         ]);
+
+        if ($session->latitude && $session->longitude) {
+            try {
+                DB::statement("
+                    UPDATE attendance_sessions
+                    SET geofence = ST_Multi(ST_Buffer(ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, ?)::geometry)
+                    WHERE id = ?
+                ", [$session->longitude, $session->latitude, $radius, $session->id]);
+            } catch (\Exception $e) {
+                Log::warning("Could not set PostGIS geofence: " . $e->getMessage());
+            }
+        }
 
         return response()->json($session->load('course'), 201);
     }
@@ -363,5 +396,22 @@ class LecturerController extends Controller
         ]);
 
         return response()->json(['message' => 'Attendance updated', 'attendance' => $attendance]);
+    }
+
+    public function getAssignedCourses(Request $request)
+    {
+        $lecturer = $request->user();
+        $courses = $lecturer->courses()->latest()->get();
+
+        if ($courses->isEmpty()) {
+            $courses = \App\Models\Course::latest()->get();
+        }
+
+        return response()->json($courses);
+    }
+
+    public function getActiveRooms()
+    {
+        return response()->json(\App\Models\Room::where('status', 'active')->latest()->get());
     }
 }

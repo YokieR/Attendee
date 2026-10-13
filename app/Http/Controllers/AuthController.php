@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Student;
 use App\Models\Lecturer;
 use App\Models\User;
+use App\Models\Course;
 use App\Mail\ResetPasswordMail;
 use App\Mail\VerificationMail;
+use App\Helpers\AuditLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -47,13 +49,57 @@ class AuthController extends Controller
             'is_verified' => false,
         ]);
 
-        $token = $student->createToken('auth_token', ['role:student'])->plainTextToken;
+        $code = rand(100000, 999999);
+        $student->update(['verification_code' => $code]);
+
+        try {
+            Mail::to($student->email)->send(new VerificationMail($code));
+            Log::info("Verification code sent to student email {$student->email}");
+        } catch (\Exception $e) {
+            Log::error("Failed to send student verification email: " . $e->getMessage());
+        }
 
         return response()->json([
-            'access_token' => $token,
-            'token_type' => 'Bearer',
+            'message' => 'Registration successful! Verification code sent to your email.',
+            'registration_number' => $student->registration_number,
+            'role' => 'student',
             'user' => $student,
         ]);
+    }
+
+    private function findUserAndRole(string $identifier): array
+    {
+        $clean = trim($identifier);
+
+        // 1. Check User table (Admin / System Users)
+        $user = User::where('email', 'ILIKE', $clean)
+            ->orWhere('registration_number', 'ILIKE', $clean)
+            ->orWhere('staff_id', 'ILIKE', $clean)
+            ->first();
+
+        if ($user) {
+            return [$user, $user->role ?? 'admin'];
+        }
+
+        // 2. Check Student table
+        $student = Student::where('email', 'ILIKE', $clean)
+            ->orWhere('registration_number', 'ILIKE', $clean)
+            ->first();
+
+        if ($student) {
+            return [$student, 'student'];
+        }
+
+        // 3. Check Lecturer table
+        $lecturer = Lecturer::where('email', 'ILIKE', $clean)
+            ->orWhere('staff_number', 'ILIKE', $clean)
+            ->first();
+
+        if ($lecturer) {
+            return [$lecturer, 'lecturer'];
+        }
+
+        return [null, null];
     }
 
     public function login(Request $request)
@@ -65,29 +111,10 @@ class AuthController extends Controller
 
         $regNumber = trim($request->registration_number);
         $password = $request->password;
-        $user = null;
-        $role = null;
 
         Log::info("Login attempt for: '{$regNumber}'");
 
-        // Smart Role Detection
-        if (str_contains($regNumber, '@')) {
-            // Check if it's a lecturer email or student email
-            if (str_ends_with($regNumber, '@dkut.ac.ke') && !str_contains($regNumber, '@students.dkut.ac.ke')) {
-                $user = Lecturer::where('email', $regNumber)->first();
-                $role = 'lecturer';
-            } else {
-                $user = Student::where('email', $regNumber)->first();
-                $role = 'student';
-            }
-        } elseif (str_starts_with($regNumber, 'LEC')) {
-            $id = (int) filter_var($regNumber, FILTER_SANITIZE_NUMBER_INT);
-            $user = Lecturer::find($id);
-            $role = 'lecturer';
-        } else {
-            $user = Student::where('registration_number', $regNumber)->first();
-            $role = 'student';
-        }
+        list($user, $role) = $this->findUserAndRole($regNumber);
 
         if (!$user) {
             Log::warning("User not found in table for: '{$regNumber}'");
@@ -126,6 +153,19 @@ class AuthController extends Controller
 
         $token = $user->createToken('auth_token', ["role:$role"])->plainTextToken;
 
+        try {
+            if (method_exists($user, 'update')) {
+                $user->update(['last_login_at' => now()]);
+            }
+            AuditLogger::log(
+                'user_login',
+                "Logged in as {$role}: " . ($user->name ?? $user->full_name ?? $user->email),
+                $user
+            );
+        } catch (\Exception $e) {
+            Log::error("Failed to log audit event on login: " . $e->getMessage());
+        }
+
         return response()->json([
             'access_token' => $token,
             'token_type' => 'Bearer',
@@ -142,16 +182,7 @@ class AuthController extends Controller
         ]);
 
         $regNumber = $request->registration_number;
-        $user = null;
-        $role = null;
-
-        if (str_starts_with($regNumber, 'LEC')) {
-            $user = Lecturer::where('email', $regNumber)->first();
-            $role = 'lecturer';
-        } else {
-            $user = Student::where('registration_number', $regNumber)->first();
-            $role = 'student';
-        }
+        list($user, $role) = $this->findUserAndRole($regNumber);
 
         if (!$user || $user->verification_code !== $request->code) {
             return response()->json(['message' => 'Invalid verification code.'], 422);
@@ -162,15 +193,53 @@ class AuthController extends Controller
             'verification_code' => null
         ]);
 
+        if ($role === 'student' || $user instanceof Student) {
+            $this->enrollStudentInCourses($user);
+        }
+
         $token = $user->createToken('auth_token', ["role:$role"])->plainTextToken;
 
         return response()->json([
             'message' => 'Verification successful.',
             'access_token' => $token,
             'token_type' => 'Bearer',
-            'user' => $user,
+            'user' => $user->fresh()->load('courses'),
             'role' => $role
         ]);
+    }
+
+    private function enrollStudentInCourses($student)
+    {
+        if (!$student || !($student instanceof Student)) {
+            return;
+        }
+
+        $query = Course::query();
+
+        if (!empty($student->programme) || !empty($student->department)) {
+            $query->where(function($q) use ($student) {
+                if (!empty($student->programme)) {
+                    $q->orWhere('programme', 'ILIKE', "%{$student->programme}%")
+                      ->orWhere('name', 'ILIKE', "%{$student->programme}%")
+                      ->orWhere('course_code', 'ILIKE', "%{$student->programme}%");
+                }
+                if (!empty($student->department)) {
+                    $q->orWhere('department', 'ILIKE', "%{$student->department}%");
+                }
+            });
+        }
+
+        $matchingCourses = $query->get();
+
+        // Fallback: If no specific course matches the programme, enroll in all existing courses
+        if ($matchingCourses->isEmpty()) {
+            $matchingCourses = Course::all();
+        }
+
+        if ($matchingCourses->isNotEmpty()) {
+            $student->courses()->syncWithoutDetaching($matchingCourses->pluck('id'));
+            Log::info("Auto-enrolled student {$student->registration_number} into " . $matchingCourses->count() . " course(s).");
+        }
     }
 
     public function logout(Request $request)
@@ -185,13 +254,7 @@ class AuthController extends Controller
         $request->validate(['registration_number' => 'required|string']);
 
         $regNumber = $request->registration_number;
-        $user = null;
-
-        if (str_starts_with($regNumber, 'LEC')) {
-            $user = Lecturer::where('email', $regNumber)->first();
-        } else {
-            $user = Student::where('registration_number', $regNumber)->first();
-        }
+        list($user, $role) = $this->findUserAndRole($regNumber);
 
         if (!$user) {
             return response()->json(['message' => 'User not found.'], 404);
@@ -220,13 +283,7 @@ class AuthController extends Controller
         ]);
 
         $regNumber = $request->registration_number;
-        $user = null;
-
-        if (str_starts_with($regNumber, 'LEC')) {
-            $user = Lecturer::where('email', $regNumber)->first();
-        } else {
-            $user = Student::where('registration_number', $regNumber)->first();
-        }
+        list($user, $role) = $this->findUserAndRole($regNumber);
 
         if (!$user || $user->verification_code !== $request->code) {
             return response()->json(['message' => 'Invalid or expired reset code.'], 422);

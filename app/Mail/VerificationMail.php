@@ -28,7 +28,7 @@ class VerificationMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'AttendMark Account Verification Code',
+            subject: 'Attendee Account Verification Code',
         );
     }
 

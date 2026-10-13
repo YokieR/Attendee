@@ -10,14 +10,17 @@ class AdminUserSeeder extends Seeder
 {
     public function run(): void
     {
+        // Inserts / updates Peter Ndungu into the `users` table as System Admin
         User::updateOrCreate(
             ['email' => 'kiprotichmeshack173@gmail.com'],
             [
-                'name' => 'Meshack Kiprotich',
-                'password' => Hash::make('password123'),
+                'name' => 'Peter Ndungu',
+                'email' => 'kiprotichmeshack173@gmail.com',
+                'email_verified_at' => now(),
+                'password' => Hash::make('admin123'),
                 'role' => 'admin',
                 'is_verified' => true,
-                'staff_id' => 'ADM-002'
+                'staff_id' => 'ADM-001'
             ]
         );
     }
