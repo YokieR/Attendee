@@ -71,7 +71,7 @@ class AdminController extends Controller
 
             $activities = DB::table('audit_logs')
                 ->latest()
-                ->take(15)
+                ->take(4)
                 ->get()
                 ->map(function($a) {
                     return [
@@ -385,6 +385,31 @@ class AdminController extends Controller
         return response()->json(['message' => 'Room deactivated successfully']);
     }
 
+    public function deleteRoom($id)
+    {
+        $room = Room::findOrFail($id);
+        $roomName = $room->name;
+        $room->wifiAccessPoints()->delete();
+        $room->delete();
+        AuditLogger::log('room_deleted', "Deleted room: {$roomName}");
+        return response()->json(['message' => 'Room deleted successfully']);
+    }
+
+    public function resetSystem(Request $request)
+    {
+        \App\Models\Attendance::truncate();
+        \App\Models\AttendanceSession::truncate();
+        \App\Models\Student::truncate();
+        \App\Models\Lecturer::truncate();
+        \App\Models\User::where('role', '!=', 'admin')->where('email', '!=', 'admin@attendee.com')->delete();
+
+        AuditLogger::log('system_reset', 'System reset to new. All students, lecturers, sessions, and records cleared.');
+
+        return response()->json([
+            'message' => 'System successfully restored to new. Only Admin accounts remain.'
+        ]);
+    }
+
     // ─── Health & Other methods... ────────────────────────────────────────────
 
     public function getHealth()
@@ -677,9 +702,19 @@ class AdminController extends Controller
 
     public function getDevices()
     {
-        return response()->json(Student::whereNotNull('device_uuid')
-            ->select('id', 'full_name', 'registration_number', 'device_uuid')
-            ->get());
+        $students = Student::whereNotNull('device_uuid')->get();
+        $result = $students->map(function ($student) {
+            return [
+                'id' => $student->id,
+                'student_name' => $student->full_name ?? $student->name ?? 'Unknown Student',
+                'registration_number' => $student->registration_number ?? 'N/A',
+                'device_id' => $student->device_uuid,
+                'status' => 'active',
+                'registered_at' => optional($student->updated_at ?? $student->created_at)->toDateTimeString() ?? 'N/A'
+            ];
+        });
+
+        return response()->json($result);
     }
 
     public function getAnomalies()

@@ -142,6 +142,8 @@ class LecturerController extends Controller
             'start_time' => 'nullable|date',
             'end_time' => 'nullable|date',
             'wifi_bssid' => 'nullable|string',
+            'programme' => 'nullable|string',
+            'year_of_study' => 'nullable|string',
         ]);
 
         $lecturer = $request->user();
@@ -171,6 +173,8 @@ class LecturerController extends Controller
             'lecturer_id' => $lecturer->id,
             'room_id' => $room?->id,
             'room_name' => $roomName,
+            'programme' => $request->programme,
+            'year_of_study' => $request->year_of_study,
             'latitude' => $room?->latitude,
             'longitude' => $room?->longitude,
             'start_time' => $startTime,
@@ -364,18 +368,60 @@ class LecturerController extends Controller
     public function generateAttendanceReport(Request $request)
     {
         $request->validate([
-            'format' => 'required|in:pdf,excel,csv',
+            'format' => 'required|in:pdf,excel,csv,xlsx,xls',
             'course_id' => 'nullable|exists:courses,id',
+            'start_date' => 'nullable|date',
+            'end_date' => 'nullable|date',
+            'type' => 'nullable|string',
         ]);
 
-        // Authorization check
         if ($request->course_id && !$request->user()->courses()->where('courses.id', $request->course_id)->exists()) {
-            return response()->json(['message' => 'Unauthorized'], 403);
+            return response()->json(['message' => 'Unauthorized course access'], 403);
         }
 
+        $reportService = new \App\Services\Reports\AttendanceReportService();
+        $result = $reportService->generateReport(
+            $request->user(),
+            $request->filled('course_id') ? (int)$request->course_id : null,
+            $request->format,
+            $request->start_date,
+            $request->end_date,
+            $request->type
+        );
+
+        $fileName = $result['file_name'];
+        $host = rtrim($request->getSchemeAndHttpHost(), '/');
+        $downloadUrl = $host . '/api/lecturer/reports/download?file=' . $fileName;
+
         return response()->json([
-            'message' => 'Report generation started.',
-            'download_url' => url('/storage/reports/sample_report.' . $request->format)
+            'message' => 'Academic attendance & examination eligibility report generated successfully.',
+            'download_url' => $downloadUrl,
+            'file_name' => $fileName,
+            'summary' => $result['report_data']['summary_kpis'] ?? []
+        ]);
+    }
+
+    public function downloadAttendanceReport(Request $request)
+    {
+        $filename = basename($request->query('file'));
+        $filePath = storage_path('app/public/reports/' . $filename);
+
+        if (!file_exists($filePath)) {
+            return response()->json(['message' => 'Report file not found.'], 404);
+        }
+
+        $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+        $mime = match ($ext) {
+            'pdf' => 'application/pdf',
+            'xls' => 'application/vnd.ms-excel',
+            'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'csv' => 'text/csv',
+            default => 'application/octet-stream',
+        };
+
+        return response()->download($filePath, $filename, [
+            'Content-Type' => $mime,
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"'
         ]);
     }
 

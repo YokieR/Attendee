@@ -19,6 +19,7 @@ class Student extends Authenticatable
         'email',
         'department',
         'programme',
+        'year_of_study',
         'current_semester',
         'faculty',
         'password',

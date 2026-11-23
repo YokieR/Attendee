@@ -25,6 +25,7 @@ class AuthController extends Controller
             'registration_number' => 'required|string|unique:students,registration_number',
             'programme' => 'required|string|max:255',
             'department' => 'required|string|max:255',
+            'year_of_study' => 'nullable|string|max:50',
             'email' => [
                 'required',
                 'string',
@@ -45,6 +46,7 @@ class AuthController extends Controller
             'email' => $request->email,
             'programme' => $request->programme,
             'department' => $request->department,
+            'year_of_study' => $request->year_of_study,
             'password' => Hash::make($request->password),
             'is_verified' => false,
         ]);
@@ -53,18 +55,28 @@ class AuthController extends Controller
         $student->update(['verification_code' => $code]);
 
         try {
-            Mail::to($student->email)->send(new VerificationMail($code));
-            Log::info("Verification code sent to student email {$student->email}");
+            Mail::to($student->email)->send(new VerificationMail($code, $student->full_name));
+            Log::info("Verification code sent synchronously to student email {$student->email}");
         } catch (\Exception $e) {
             Log::error("Failed to send student verification email: " . $e->getMessage());
         }
 
-        return response()->json([
+        Log::warning("========================================");
+        Log::warning(" VERIFICATION CODE FOR [{$student->email}]: $code ");
+        Log::warning("========================================");
+
+        $response = [
             'message' => 'Registration successful! Verification code sent to your email.',
             'registration_number' => $student->registration_number,
             'role' => 'student',
             'user' => $student,
-        ]);
+        ];
+
+        if (app()->environment('local', 'development', 'testing')) {
+            $response['debug_verification_code'] = $code;
+        }
+
+        return response()->json($response);
     }
 
     private function findUserAndRole(string $identifier): array
@@ -138,10 +150,11 @@ class AuthController extends Controller
             $user->update(['verification_code' => $code]);
 
             try {
-                Mail::to($user->email)->send(new VerificationMail($code));
-                Log::info("Verification code sent to {$user->email}");
+                $name = $user->full_name ?? ($user->name ?? 'Student');
+                Mail::to($user->email)->send(new VerificationMail($code, $name));
+                Log::info("Verification code sent synchronously on login for {$user->email}");
             } catch (\Exception $e) {
-                Log::error("Failed to send verification email: " . $e->getMessage());
+                Log::error("Failed to send verification email on login: " . $e->getMessage());
             }
 
             return response()->json([
@@ -172,6 +185,41 @@ class AuthController extends Controller
             'user' => $user,
             'role' => $role
         ]);
+    }
+
+    public function resendVerificationCode(Request $request)
+    {
+        $request->validate(['registration_number' => 'required|string']);
+
+        $regNumber = $request->registration_number;
+        list($user, $role) = $this->findUserAndRole($regNumber);
+
+        if (!$user) {
+            return response()->json(['message' => 'User not found.'], 404);
+        }
+
+        if ($user->is_verified) {
+            return response()->json(['message' => 'Account is already verified. Please sign in.'], 400);
+        }
+
+        $code = rand(100000, 999999);
+        $user->update(['verification_code' => $code]);
+
+        try {
+            $name = $user->full_name ?? ($user->name ?? 'Student');
+            Mail::to($user->email)->send(new VerificationMail($code, $name));
+            Log::info("Resent verification code to {$user->email}");
+        } catch (\Exception $e) {
+            Log::error("Failed to resend verification email: " . $e->getMessage());
+            return response()->json(['message' => 'Failed to send email: ' . $e->getMessage()], 500);
+        }
+
+        $res = ['message' => 'Verification code resent successfully to your email.'];
+        if (app()->environment('local', 'development', 'testing')) {
+            $res['debug_verification_code'] = $code;
+        }
+
+        return response()->json($res);
     }
 
     public function verifyCode(Request $request)
@@ -264,11 +312,12 @@ class AuthController extends Controller
         $user->update(['verification_code' => $code]);
 
         try {
-            Mail::to($user->email)->send(new ResetPasswordMail($code));
-            Log::info("Password reset code sent to {$user->email}");
+            $name = $user->full_name ?? ($user->name ?? 'User');
+            Mail::to($user->email)->send(new ResetPasswordMail($code, $name));
+            Log::info("Password reset code sent synchronously to {$user->email}");
         } catch (\Exception $e) {
             Log::error("Failed to send reset email: " . $e->getMessage());
-            return response()->json(['message' => 'Failed to send reset code.'], 500);
+            return response()->json(['message' => 'Failed to send reset code: ' . $e->getMessage()], 500);
         }
 
         return response()->json(['message' => 'Reset code sent to your email.']);

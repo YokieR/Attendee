@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class AttendanceSession extends Model
 {
     protected $fillable = [
-        'course_id', 'lecturer_id', 'room_name', 'expires_at', 'is_active', 'geofence',
+        'course_id', 'lecturer_id', 'room_id', 'room_name', 'programme', 'year_of_study', 'expires_at', 'is_active', 'geofence',
         'status', 'start_time', 'end_time', 'radius', 'wifi_bssid', 'allow_late',
         'allow_manual', 'grace_period', 'duration'
     ];
@@ -29,6 +29,11 @@ class AttendanceSession extends Model
     public function lecturer()
     {
         return $this->belongsTo(Lecturer::class, 'lecturer_id');
+    }
+
+    public function room()
+    {
+        return $this->belongsTo(Room::class);
     }
 
     public function attendances()

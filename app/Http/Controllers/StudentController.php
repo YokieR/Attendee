@@ -6,8 +6,11 @@ use App\Models\Attendance;
 use App\Models\AttendanceSession;
 use App\Models\Course;
 use App\Models\Student;
+use App\Helpers\AuditLogger;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 
 class StudentController extends Controller
 {
@@ -24,9 +27,27 @@ class StudentController extends Controller
         $totalMissed = max(0, $totalSessions - $totalAttended);
         $percentage = $totalSessions > 0 ? ($totalAttended / $totalSessions) * 100 : 100.0;
 
-        // Active Session
-        $activeSessionModel = AttendanceSession::where('is_active', true)
-            ->where('expires_at', '>', now())
+        $programme = $user->programme;
+        $yearOfStudy = $user->year_of_study;
+
+        $activeSessionQuery = AttendanceSession::where('is_active', true)
+            ->where('expires_at', '>', now());
+
+        $activeSessionQuery->where(function($q) use ($programme, $yearOfStudy) {
+            $q->where(function($sub) use ($programme, $yearOfStudy) {
+                $sub->where(function($p) use ($programme) {
+                    $p->whereNull('programme')
+                      ->orWhere('programme', 'ILIKE', 'All%')
+                      ->orWhere('programme', 'ILIKE', "%$programme%");
+                })->where(function($y) use ($yearOfStudy) {
+                    $y->whereNull('year_of_study')
+                      ->orWhere('year_of_study', 'ILIKE', 'All%')
+                      ->orWhere('year_of_study', 'ILIKE', "%$yearOfStudy%");
+                });
+            });
+        });
+
+        $activeSessionModel = $activeSessionQuery
             ->with(['course', 'lecturer'])
             ->first();
 
@@ -116,13 +137,26 @@ class StudentController extends Controller
         if (!$user) return response()->json(['message' => 'User not found'], 401);
 
         $programme = $user->programme;
+        $yearOfStudy = $user->year_of_study;
 
-        $session = AttendanceSession::whereHas('course', function($q) use ($programme) {
-                $q->where('name', 'ILIKE', "%$programme%")
-                  ->orWhere('course_code', 'ILIKE', "%$programme%");
-            })
-            ->where('is_active', true)
-            ->where('expires_at', '>', now())
+        $sessionQuery = AttendanceSession::where('is_active', true)
+            ->where('expires_at', '>', now());
+
+        $sessionQuery->where(function($q) use ($programme, $yearOfStudy) {
+            $q->where(function($sub) use ($programme, $yearOfStudy) {
+                $sub->where(function($p) use ($programme) {
+                    $p->whereNull('programme')
+                      ->orWhere('programme', 'ILIKE', 'All%')
+                      ->orWhere('programme', 'ILIKE', "%$programme%");
+                })->where(function($y) use ($yearOfStudy) {
+                    $y->whereNull('year_of_study')
+                      ->orWhere('year_of_study', 'ILIKE', 'All%')
+                      ->orWhere('year_of_study', 'ILIKE', "%$yearOfStudy%");
+                });
+            });
+        });
+
+        $session = $sessionQuery
             ->with('course', 'lecturer')
             ->first();
 
@@ -162,9 +196,30 @@ class StudentController extends Controller
     {
         $user = $request->user();
         $user->update($request->only([
-            'registration_number', 'programme', 'department', 'current_semester', 'faculty', 'full_name', 'email'
+            'registration_number', 'programme', 'department', 'current_semester', 'faculty', 'full_name', 'email', 'device_uuid'
         ]));
         return response()->json($user);
+    }
+
+    public function registerDevice(Request $request)
+    {
+        $request->validate([
+            'device_uuid' => 'required|string',
+        ]);
+
+        $user = $request->user();
+        if (!$user) return response()->json(['message' => 'User not found'], 401);
+
+        $user->update([
+            'device_uuid' => $request->device_uuid,
+        ]);
+
+        AuditLogger::log('device_registered', "Automatically registered device ID {$request->device_uuid} for student {$user->registration_number}", $user);
+
+        return response()->json([
+            'message' => 'Device registered successfully',
+            'device_uuid' => $user->device_uuid
+        ]);
     }
 
     public function changePassword(Request $request)
@@ -193,51 +248,145 @@ class StudentController extends Controller
         $user = $request->user();
         if (!$user) return response()->json(['message' => 'User not found'], 401);
 
-        $query = $user->attendances()
-            ->with(['session.course', 'session.lecturer']);
+        $submittedAttendances = $user->attendances()
+            ->with(['session.course', 'session.lecturer'])
+            ->latest('created_at')
+            ->get();
 
-        if ($request->filled('course_id')) {
-            $query->whereHas('session', function($q) use ($request) {
-                $q->where('course_id', $request->course_id);
+        $submittedSessionIds = $submittedAttendances->pluck('session_id')->filter()->toArray();
+
+        $enrolledCourseIds = $user->courses()->pluck('courses.id')->toArray();
+        if (empty($enrolledCourseIds)) {
+            $enrolledCourseIds = DB::table('course_student')
+                ->where('student_id', $user->id)
+                ->pluck('course_id')
+                ->toArray();
+        }
+
+        $programmeCourseIds = [];
+        if (!empty($user->programme)) {
+            $programmeCourseIds = Course::where('programme', 'ILIKE', "%{$user->programme}%")
+                ->orWhere('programme', 'ILIKE', 'All%')
+                ->pluck('id')
+                ->toArray();
+        }
+
+        $allStudentCourseIds = array_unique(array_merge($enrolledCourseIds, $programmeCourseIds));
+
+        $missedSessionsQuery = AttendanceSession::whereIn('course_id', $allStudentCourseIds)
+            ->whereNotIn('id', $submittedSessionIds)
+            ->where(function($q) {
+                $q->where('is_active', false)
+                  ->orWhere('expires_at', '<', now());
+            });
+
+        if (Schema::hasColumn('attendance_sessions', 'programme') && !empty($user->programme)) {
+            $missedSessionsQuery->where(function($q) use ($user) {
+                $q->whereNull('programme')
+                  ->orWhere('programme', 'ILIKE', 'All%')
+                  ->orWhere('programme', 'ILIKE', "%{$user->programme}%");
             });
         }
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
-        }
+        $missedSessions = $missedSessionsQuery
+            ->with(['course', 'lecturer'])
+            ->latest('created_at')
+            ->take(50)
+            ->get();
 
-        if ($request->filled('date_from')) {
-            $query->whereDate('created_at', '>=', $request->date_from);
-        }
+        $allHistory = collect();
 
-        if ($request->filled('date_to')) {
-            $query->whereDate('created_at', '<=', $request->date_to);
-        }
+        foreach ($submittedAttendances as $a) {
+            $courseCode = $a->session->course->course_code ?? 'N/A';
+            $courseName = $a->session->course->name ?? 'Course';
+            $rawStatus = strtolower($a->status ?? 'present');
+            $statusDisplay = match ($rawStatus) {
+                'verified', 'present' => 'Present',
+                'late'                => 'Late',
+                'absent'              => 'Absent',
+                'missed'              => 'Missed',
+                'flagged'             => 'Flagged',
+                default               => ucfirst($rawStatus),
+            };
 
-        $paginator = $query->latest()->paginate(15);
+            $sortTime = $a->attended_at ? \Carbon\Carbon::parse($a->attended_at)->timestamp : ($a->created_at ? $a->created_at->timestamp : 0);
 
-        $mappedData = collect($paginator->items())->map(function($a) {
-            return [
+            $allHistory->push([
                 'id' => $a->id,
-                'course_name' => $a->session->course->name ?? 'N/A',
-                'course_code' => $a->session->course->course_code ?? 'N/A',
-                'lecturer_name' => $a->session->lecturer->name ?? $a->session->lecturer->full_name ?? 'N/A',
-                'date' => $a->created_at ? $a->created_at->format('d M Y') : '',
+                'course_name' => "{$courseCode} · {$courseName}",
+                'course_code' => $courseCode,
+                'lecturer_name' => $a->session->lecturer->name ?? $a->session->lecturer->full_name ?? 'Lecturer',
+                'date' => $a->created_at ? $a->created_at->format('l, d M Y') : '',
                 'time' => $a->created_at ? $a->created_at->format('h:i A') : '',
                 'venue' => $a->session->room_name ?? 'N/A',
-                'status' => ucfirst($a->status ?? 'Verified'),
+                'status' => $statusDisplay,
                 'gps_verified' => (boolean)($a->gps_verified ?? true),
                 'wifi_verified' => (boolean)($a->wifi_verified ?? true),
                 'device_verified' => (boolean)($a->device_verified ?? true),
-                'remarks' => $a->remarks
-            ];
+                'remarks' => $a->remarks,
+                'sort_timestamp' => $sortTime,
+            ]);
+        }
+
+        foreach ($missedSessions as $ms) {
+            $courseCode = $ms->course->course_code ?? 'N/A';
+            $courseName = $ms->course->name ?? 'Course';
+            $startTime = $ms->start_time ? \Carbon\Carbon::parse($ms->start_time) : null;
+            $sortTime = $startTime ? $startTime->timestamp : ($ms->created_at ? $ms->created_at->timestamp : 0);
+
+            $allHistory->push([
+                'id' => 900000 + $ms->id,
+                'course_name' => "{$courseCode} · {$courseName}",
+                'course_code' => $courseCode,
+                'lecturer_name' => $ms->lecturer->name ?? $ms->lecturer->full_name ?? 'Lecturer',
+                'date' => $startTime ? $startTime->format('l, d M Y') : ($ms->created_at ? $ms->created_at->format('l, d M Y') : ''),
+                'time' => $startTime ? $startTime->format('h:i A') : '',
+                'venue' => $ms->room_name ?? 'N/A',
+                'status' => 'Missed',
+                'gps_verified' => false,
+                'wifi_verified' => false,
+                'device_verified' => false,
+                'remarks' => 'Class session missed',
+                'sort_timestamp' => $sortTime,
+            ]);
+        }
+
+        $status = strtolower(trim($request->query('status', '')));
+        if (!empty($status) && !in_array($status, ['all', 'null'])) {
+            $allHistory = $allHistory->filter(function($item) use ($status) {
+                $itemStatus = strtolower($item['status'] ?? '');
+                return match ($status) {
+                    'present', 'verified' => in_array($itemStatus, ['present', 'verified']),
+                    'late'                => $itemStatus === 'late',
+                    'absent'              => in_array($itemStatus, ['absent', 'missed']),
+                    'missed'              => in_array($itemStatus, ['missed', 'absent']),
+                    'flagged'             => $itemStatus === 'flagged',
+                    default               => $itemStatus === $status,
+                };
+            });
+        }
+
+        if ($request->filled('search')) {
+            $search = strtolower(trim($request->query('search')));
+            $allHistory = $allHistory->filter(function($item) use ($search) {
+                return str_contains(strtolower($item['course_name'] ?? ''), $search)
+                    || str_contains(strtolower($item['course_code'] ?? ''), $search)
+                    || str_contains(strtolower($item['lecturer_name'] ?? ''), $search)
+                    || str_contains(strtolower($item['venue'] ?? ''), $search)
+                    || str_contains(strtolower($item['status'] ?? ''), $search);
+            });
+        }
+
+        $sorted = $allHistory->sortByDesc('sort_timestamp')->values()->map(function($item) {
+            unset($item['sort_timestamp']);
+            return $item;
         });
 
         return response()->json([
-            'data' => $mappedData,
-            'current_page' => $paginator->currentPage(),
-            'last_page' => $paginator->lastPage(),
-            'total' => $paginator->total(),
+            'data' => $sorted,
+            'current_page' => 1,
+            'last_page' => 1,
+            'total' => $sorted->count(),
         ]);
     }
 

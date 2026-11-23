@@ -34,5 +34,13 @@ class AppServiceProvider extends AuthServiceProvider
     public function boot(): void
     {
         $this->registerPolicies();
+
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('attendance_sessions') && !\Illuminate\Support\Facades\Schema::hasColumn('attendance_sessions', 'programme')) {
+                \Illuminate\Support\Facades\DB::statement('ALTER TABLE attendance_sessions ADD COLUMN IF NOT EXISTS programme VARCHAR(255) NULL;');
+            }
+        } catch (\Throwable $e) {
+            // Safe fallback
+        }
     }
 }

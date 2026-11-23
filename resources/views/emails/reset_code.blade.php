@@ -1,14 +1,62 @@
-<!DOCTYPE html>
-<html>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
 <head>
-    <title>Password Reset Code</title>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>DeKUT Attendee Password Reset Code</title>
 </head>
-<body>
-    <h2>Attendee Password Reset</h2>
-    <p>You requested a password reset for your account.</p>
-    <p>Your verification code is: <strong>{{ $code }}</strong></p>
-    <p>This code will expire shortly. If you did not request this, please ignore this email.</p>
-    <br>
-    <p>Regards,<br>Attendee Team</p>
+<body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
+    <table border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout: fixed; background-color: #f1f5f9; padding: 24px 0;">
+        <tr>
+            <td align="center">
+                <table border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 580px; background-color: #ffffff; border-radius: 10px; overflow: hidden; border: 1px solid #e2e8f0;">
+                    <!-- Institutional Header -->
+                    <tr>
+                        <td align="center" style="background-color: #1a365d; padding: 28px 24px;">
+                            <h1 style="margin: 0; color: #ffffff; font-size: 20px; font-weight: 700; letter-spacing: 0.5px;">DEDAN KIMATHI UNIVERSITY OF TECHNOLOGY</h1>
+                            <p style="margin: 6px 0 0 0; color: #93c5fd; font-size: 13px; font-weight: 500;">Attendee - Academic Attendance Management System</p>
+                        </td>
+                    </tr>
+
+                    <!-- Body Content -->
+                    <tr>
+                        <td style="padding: 32px 28px;">
+                            <h2 style="margin: 0 0 16px 0; color: #0f172a; font-size: 18px; font-weight: 600;">Password Reset Request</h2>
+                            <p style="margin: 0 0 14px 0; font-size: 14px; line-height: 1.6; color: #334155;">
+                                Hello <strong>{{ $name ?? 'User' }}</strong>,
+                            </p>
+                            <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #334155;">
+                                A request was received to reset your password for the DeKUT Attendee system. Use the one-time code below to proceed:
+                            </p>
+
+                            <!-- OTP Code Box -->
+                            <table border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 24px 0;">
+                                <tr>
+                                    <td align="center" style="background-color: #fef2f2; border: 2px solid #dc2626; border-radius: 8px; padding: 20px;">
+                                        <div style="font-size: 12px; font-weight: 600; text-transform: uppercase; color: #991b1b; letter-spacing: 1px; margin-bottom: 6px;">Your 6-Digit Reset Code</div>
+                                        <div style="font-family: 'Courier New', Courier, monospace; font-size: 34px; font-weight: 800; letter-spacing: 8px; color: #b91c1c;">{{ $code }}</div>
+                                        <div style="font-size: 11px; color: #94a3b8; margin-top: 8px;">Valid for 15 minutes • Do not disclose to anyone</div>
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <p style="margin: 0 0 0 0; font-size: 13px; line-height: 1.6; color: #64748b;">
+                                If you did not request a password reset, you can safely ignore this email. Your password will remain unchanged.
+                            </p>
+                        </td>
+                    </tr>
+
+                    <!-- Institutional Footer -->
+                    <tr>
+                        <td style="background-color: #f8fafc; padding: 20px 24px; border-top: 1px solid #e2e8f0; text-align: center;">
+                            <p style="margin: 0 0 4px 0; font-size: 11px; color: #64748b; font-weight: 600;">Dedan Kimathi University of Technology (DeKUT)</p>
+                            <p style="margin: 0 0 4px 0; font-size: 11px; color: #94a3b8;">Private Bag - 10143, Dedan Kimathi, Nyeri, Kenya</p>
+                            <p style="margin: 0; font-size: 11px; color: #94a3b8;">This is an automated institutional service email. Replies are not monitored.</p>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
 </body>
 </html>

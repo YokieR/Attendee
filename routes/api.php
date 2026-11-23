@@ -10,7 +10,21 @@ use App\Http\Controllers\AIAssistantController;
 use App\Http\Controllers\CampusDirectoryController;
 use App\Http\Controllers\CampusLocationController;
 use App\Http\Controllers\Admin\AdminCampusController;
+use App\Http\Controllers\Api\LocationController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/locations', [LocationController::class, 'index']);
+Route::get('/health', [LocationController::class, 'health']);
+Route::get('/run-migration', function () {
+    try {
+        \Illuminate\Support\Facades\DB::statement('ALTER TABLE attendance_sessions ADD COLUMN IF NOT EXISTS programme VARCHAR(255) NULL;');
+        \Illuminate\Support\Facades\Log::info("SUCCESS: Executed ALTER TABLE attendance_sessions ADD COLUMN IF NOT EXISTS programme");
+        return response()->json(['status' => 'success', 'message' => "Column 'programme' added or already exists."]);
+    } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::error("Direct SQL error: " . $e->getMessage());
+        return response()->json(['status' => 'error', 'message' => $e->getMessage()], 500);
+    }
+});
 
 Route::post('/login', [AuthController::class, 'login']);
 Route::post('/register', [AuthController::class, 'register']);
@@ -18,6 +32,7 @@ Route::post('/verify-code', [AuthController::class, 'verifyCode']);
 Route::post('/verify-student', [AuthController::class, 'verifyCode']);
 Route::post('/verify-lecturer', [AuthController::class, 'verifyCode']);
 Route::post('/verify-admin', [AuthController::class, 'verifyCode']);
+Route::post('/resend-code', [AuthController::class, 'resendVerificationCode']);
 Route::post('/password/forgot', [AuthController::class, 'forgotPassword']);
 Route::post('/password/reset', [AuthController::class, 'resetPassword']);
 
@@ -55,10 +70,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/rooms/{id}', [AdminController::class, 'updateRoom']);
         Route::post('/rooms/{id}/activate', [AdminController::class, 'activateRoom']);
         Route::post('/rooms/{id}/deactivate', [AdminController::class, 'deactivateRoom']);
+        Route::delete('/rooms/{id}', [AdminController::class, 'deleteRoom']);
         Route::get('/rooms/{id}/wifi', [AdminController::class, 'getRoomWifiList']);
         Route::post('/rooms/{id}/wifi', [AdminController::class, 'addRoomWifi']);
         Route::put('/rooms/{id}/wifi/{wifiId}', [AdminController::class, 'updateRoomWifi']);
         Route::delete('/rooms/{id}/wifi/{wifiId}', [AdminController::class, 'deleteRoomWifi']);
+        Route::post('/system/reset', [AdminController::class, 'resetSystem']);
 
         // Students Management
         Route::get('/students', [AdminController::class, 'getStudents']);
@@ -135,17 +152,22 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/submit-dispute', [StudentController::class, 'submitDispute']);
         Route::get('/disputes', [StudentController::class, 'getDisputes']);
         Route::post('/device-change-request', [StudentController::class, 'submitDeviceChangeRequest']);
+        Route::post('/device/register', [StudentController::class, 'registerDevice']);
 
         // Student Attendance Routes (matching Android ApiService)
-        Route::post('/attendance', [AttendanceController::class, 'checkIn']);
+        Route::middleware(['room.network'])->group(function () {
+            Route::post('/attendance', [AttendanceController::class, 'checkIn']);
+        });
         Route::get('/attendance/active', [StudentController::class, 'getActiveSession']);
         Route::get('/attendance', [StudentController::class, 'getAttendanceHistory']);
         Route::get('/attendance/{id}', [StudentController::class, 'getAttendanceDetails']);
     });
 
-    // Attendance Routes
-    Route::post('/attendance/check-in', [AttendanceController::class, 'checkIn']);
-    Route::post('/student/attendance', [AttendanceController::class, 'checkIn']);
+    // Attendance Routes (with room network restriction)
+    Route::middleware(['auth:sanctum', 'role:student', 'room.network'])->group(function () {
+        Route::post('/attendance/check-in', [AttendanceController::class, 'checkIn']);
+        Route::post('/student/attendance', [AttendanceController::class, 'checkIn']);
+    });
 
     // Lecturer Routes
     Route::prefix('lecturer')->middleware('role:lecturer')->group(function () {
@@ -184,6 +206,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/attendance-records', [LecturerController::class, 'getAttendanceRecords']);
         Route::get('/attendance', [LecturerController::class, 'getAttendanceRecords']);
         Route::get('/reports/attendance', [LecturerController::class, 'generateAttendanceReport']);
+        Route::get('/reports/download', [LecturerController::class, 'downloadAttendanceReport']);
 
         Route::get('/courses', [LecturerController::class, 'getAssignedCourses']);
         Route::get('/rooms', [LecturerController::class, 'getActiveRooms']);
