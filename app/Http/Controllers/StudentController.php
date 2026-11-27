@@ -114,7 +114,7 @@ class StudentController extends Controller
         if (!$user) return response()->json(['message' => 'User not found'], 401);
 
         $totalAttended = $user->attendances()->where('attendances.status', 'verified')->count();
-        $enrolledCourseIds = $user->courses()->pluck('id');
+        $enrolledCourseIds = $user->courses()->pluck('courses.id');
         $totalSessions = AttendanceSession::whereIn('course_id', $enrolledCourseIds)->count();
         $totalMissed = max(0, $totalSessions - $totalAttended);
         $percentage = $totalSessions > 0 ? ($totalAttended / $totalSessions) * 100 : 0;

@@ -25,6 +25,9 @@ class LecturerController extends Controller
             // Summary
             $courseIds = $lecturer->courses()->pluck('courses.id');
             $totalStudents = DB::table('course_student')->whereIn('course_id', $courseIds)->count();
+            if ($totalStudents === 0) {
+                $totalStudents = Student::count();
+            }
 
             $activeSession = AttendanceSession::where('lecturer_id', $lecturerId)
                 ->where('is_active', true)
@@ -286,33 +289,45 @@ class LecturerController extends Controller
     public function getStudents(Request $request)
     {
         $lecturer = $request->user();
-        $courseIds = $lecturer->courses()->pluck('courses.id');
+        $courseIds = $lecturer ? $lecturer->courses()->pluck('courses.id') : collect();
 
-        $query = Student::whereHas('courses', function($q) use ($courseIds) {
+        $hasCourseStudents = $courseIds->isNotEmpty() && Student::whereHas('courses', function($q) use ($courseIds) {
             $q->whereIn('courses.id', $courseIds);
-        });
+        })->exists();
+
+        if ($hasCourseStudents) {
+            $query = Student::whereHas('courses', function($q) use ($courseIds) {
+                $q->whereIn('courses.id', $courseIds);
+            });
+        } else {
+            $query = Student::query();
+        }
 
         if ($request->filled('search')) {
             $search = $request->search;
             $query->where(function($q) use ($search) {
                 $q->where('full_name', 'ILIKE', "%$search%")
-                  ->orWhere('registration_number', 'ILIKE', "%$search%");
+                  ->orWhere('registration_number', 'ILIKE', "%$search%")
+                  ->orWhere('email', 'ILIKE', "%$search%");
             });
         }
 
-        $students = $query->paginate(15);
+        $students = $query->paginate(100);
 
         // Add attendance metrics for each student
         $students->getCollection()->transform(function($student) use ($courseIds) {
-            $attendances = $student->attendances()
-                ->whereHas('session', function($q) use ($courseIds) {
+            $attendances = $student->attendances();
+            if ($courseIds->isNotEmpty()) {
+                $attendances->whereHas('session', function($q) use ($courseIds) {
                     $q->whereIn('course_id', $courseIds);
-                })->get();
+                });
+            }
+            $records = $attendances->get();
 
-            $student->attendance_percentage = $attendances->count() > 0 ? round(($attendances->whereIn('status', ['present', 'verified'])->count() / $attendances->count()) * 100, 1) : 0;
-            $student->classes_attended = $attendances->whereIn('status', ['present', 'verified'])->count();
-            $student->classes_missed = $attendances->where('status', 'missed')->count();
-            $student->flagged_records = $attendances->where('status', 'flagged')->count();
+            $student->attendance_percentage = $records->count() > 0 ? round(($records->whereIn('status', ['present', 'verified'])->count() / $records->count()) * 100, 1) : 0;
+            $student->classes_attended = $records->whereIn('status', ['present', 'verified'])->count();
+            $student->classes_missed = $records->where('status', 'missed')->count();
+            $student->flagged_records = $records->where('status', 'flagged')->count();
             return $student;
         });
 
@@ -459,5 +474,36 @@ class LecturerController extends Controller
     public function getActiveRooms()
     {
         return response()->json(\App\Models\Room::where('status', 'active')->latest()->get());
+    }
+
+    public function getProfile(Request $request)
+    {
+        $lecturer = $request->user();
+        if (!$lecturer) {
+            return response()->json(['message' => 'User not found'], 401);
+        }
+
+        $courseIds = $lecturer->courses()->pluck('courses.id');
+        $totalStudents = DB::table('course_student')->whereIn('course_id', $courseIds)->count();
+        if ($totalStudents === 0) {
+            $totalStudents = Student::count();
+        }
+
+        return response()->json([
+            'id' => $lecturer->id,
+            'name' => $lecturer->full_name ?? $lecturer->name,
+            'full_name' => $lecturer->full_name ?? $lecturer->name,
+            'email' => $lecturer->email,
+            'staff_number' => $lecturer->staff_number ?? $lecturer->registration_number,
+            'phone_number' => $lecturer->phone_number,
+            'department' => $lecturer->department,
+            'faculty' => $lecturer->faculty,
+            'office_location' => $lecturer->office_location,
+            'current_semester' => $lecturer->current_semester,
+            'courses_assigned' => $courseIds->count(),
+            'total_students' => $totalStudents,
+            'profile_picture_url' => $lecturer->profile_picture_url,
+            'account_status' => $lecturer->account_status ?? 'active',
+        ]);
     }
 }
